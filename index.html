@@ -200,7 +200,7 @@ L.tileLayer("https://basemap.nationalmap.gov/arcgis/rest/services/USGSTopo/MapSe
 // The key's colours are the service's own; each is labelled with the least depth it stands for.
 const SNOW_KEY = [["#abc1bf", "\u00bd\u2033"], ["#66c1c4", "2\u2033"], ["#63a9cb", "4\u2033"], ["#5079c8", "10\u2033"], ["#3c3fc2", "20\u2033"],
                   ["#5720c3", "3\u2032"], ["#7d01bb", "5\u2032"], ["#b404b1", "8\u2032"], ["#a91377", "16\u2032"]];
-const snow = L.tileLayer.wms("https://mapservices.weather.noaa.gov/raster/services/snow/NOHRSC_Snow_Analysis/MapServer/WMSServer",
+const snowLayer = L.tileLayer.wms("https://mapservices.weather.noaa.gov/raster/services/snow/NOHRSC_Snow_Analysis/MapServer/WMSServer",
                              {layers: "1", version: "1.3.0", format: "image/png32", transparent: true, opacity: .7, tileSize: 512,
                               attribution: "NOAA snow analysis"});
 const snowControl = L.control({position: "bottomright"});
@@ -210,10 +210,9 @@ snowControl.onAdd = () => {
     SNOW_KEY.map(([colour, from]) => `<span style="border-top-color: ${colour}">${from}</span>`).join("") + "</div>";
   L.DomEvent.disableClickPropagation(box);
   box.firstChild.onclick = () => {
-    const on = !map.hasLayer(snow);
-    if (on) snow.addTo(map); else snow.remove();
-    box.firstChild.classList.toggle("on", on);
-    box.lastChild.hidden = !on;
+    const {place, tour, snow} = readHash();
+    write(address(place, tour, !snow), false);
+    show();
   };
   return box;
 };
@@ -337,6 +336,7 @@ function freeArea() {
 //   #zoom/lat/lon                      the view (leaflet-hash's form), nothing picked
 //   #zoom/lat/lon/trailhead/<tour id>  a trailhead picked; it goes by the id of its first tour
 //   #zoom/lat/lon/tour/<tour id>       a tour picked, and with it its trailhead
+//   any of these with ?snow at the end the snow depth layer is on
 // Whatever changes the state writes the address, and show() draws what the address says. So a link reopens exactly
 // what was shown, and Back and Forward step through what was picked (a new pick is a new entry in the history;
 // moving the map rewrites the current one). ----
@@ -350,24 +350,32 @@ function viewHash() {
   return `#${zoom}/${centre.lat.toFixed(digits)}/${centre.lng.toFixed(digits)}`;
 }
 function readHash() {
-  const [zoom, lat, lon, kind, ...id] = location.hash.slice(1).split("/");
+  const [path, layer] = location.hash.slice(1).split("?");
+  const [zoom, lat, lon, kind, ...id] = path.split("/");
   const tour = tourById.get(id.join("/"));
   return {view: `#${zoom}/${lat}/${lon}`, zoom: +zoom, centre: [+lat, +lon], hasView: [zoom, lat, lon].every(part => part && !isNaN(part)),
-          place: tour ? tour.place : null, tour: tour && kind === "tour" ? tour : null};
+          place: tour ? tour.place : null, tour: tour && kind === "tour" ? tour : null, snow: layer === "snow"};
+}
+function address(place, tour, snow) {
+  return viewHash() + (tour ? `/tour/${tour.id}` : place ? `/trailhead/${place.tours[0].id}` : "") + (snow ? "?snow" : "");
 }
 // pick(place, tour) is the one way anything is picked; pick(null) lets go.
 function pick(place, tour = null) {
-  write(viewHash() + (tour ? `/tour/${tour.id}` : place ? `/trailhead/${place.tours[0].id}` : ""), true);
+  write(address(place, tour, readHash().snow), true);
   show();
 }
-map.on("moveend", () => write(viewHash() + location.hash.split("/").slice(3).map(part => "/" + part).join(""), false));
+map.on("moveend", () => { const {place, tour, snow} = readHash(); write(address(place, tour, snow), false); });
 addEventListener("hashchange", () => { if (location.hash !== written) show(); });
 
 // What show() last drew. Not a second copy of the state: only show() sets these, from the address.
 let pickedPlace = null, pickedTour = null;
 function show() {
-  const {view, zoom, centre, hasView, place, tour} = readHash();
+  const {view, zoom, centre, hasView, place, tour, snow} = readHash();
   if (hasView && view !== viewHash()) map.setView(centre, zoom, {animate: false});
+  if (snow) snowLayer.addTo(map); else snowLayer.remove();
+  const [snowButton, snowKey] = snowControl.getContainer().children;
+  snowButton.classList.toggle("on", snow);
+  snowKey.hidden = !snow;
   if (place !== pickedPlace) {
     // The picked trailhead's pin is never folded into a bubble: while picked it is drawn by itself, on top, at any
     // zoom; let go, it rejoins the others. (A ring round a place whose pin had vanished looked like a glitch.)
